@@ -102,6 +102,10 @@ def s5_spray(sim):
                        headers={"X-Forwarded-For": f"203.0.113.{i}"})
         codes.append(r.status_code)
     sim.log(f"12개 IP에서 각 1회 실패 시도: {sorted(set(codes))} (401만 나오면 스로틀에 걸리지 않음)")
+    if 429 in codes:
+        print("결과: 재현 안 됨. 서버가 X-Forwarded-For를 믿지 않아 모든 시도가 한 IP로 보였고 스로틀(R12)이 막았습니다.")
+        print("      서버를 DEFENSE_TRUSTED_PROXY=on 으로 다시 띄운 뒤 실행하세요.")
+        return
     r, h = sim.login("agent05")  # 공격자가 마침내 올바른 비밀번호를 알아냈다고 가정
     sim.log(f"올바른 비밀번호로 로그인: HTTP {r.status_code}")
     if h:
@@ -128,6 +132,9 @@ def s6_token_theft(sim):
             break
         got += len(r.json()["items"])
         sim.log(f"탈취한 토큰(IP 203.0.113.99) 요청 {i}: 누적 {got}건 확보")
+    if r.status_code != 428:
+        print(f"결과: 재현 안 됨. R14가 발동하지 않았습니다 (공격자 {got}건 확보). 서버를 DEFENSE_TRUSTED_PROXY=on 으로 다시 띄우세요.")
+        return
     print(f"결과: 토큰만 가진 공격자는 {got}건 확보 후 차단 (인증 코드가 없어 재인증을 통과할 수 없음)")
     r = sim.c.get("/customers?page=1&size=10", headers={**token, **legit})
     sim.log(f"같은 계정의 정상 사용자 다음 요청: HTTP {r.status_code} (토큰을 발급받은 IP의 정상 사용자는 계속 사용 가능, 428이면 다른 규칙의 재인증 상태)")

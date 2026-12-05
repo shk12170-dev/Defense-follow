@@ -27,7 +27,7 @@
 
 **3차 보완(구조적 한도):** 탐지만으로는 경보 전 유출과 저속 공격을 막을 수 없어서, ① 서버 **하드 쿼터**(반환 전 상한: 합계 24시간·7일에 더해 **조회 유형별·10분 한도, 재인증 후 50% 축소, 마스킹 해제 별도 한도**, `standard`/`strict` 프로필) ② **허니토큰**(미끼 고객 접근 시 즉시 잠금) ③ **단계적 재인증**(TOTP+사유, 정상 업무 잠금 오탐 0.67% → 0건) ④ 범위 밖 ID 탐색 탐지(R11) ⑤ **내보내기 2인 승인**(옵션) ⑥ 주민번호 **암호화 저장**을 추가했습니다. 각 항목의 효과와 트레이드오프는 [보고서](docs/사고분석-대응보고서.md)에 있습니다.
 
-**남은 한계:** 하루 1,200건 미만(분당 약 2.5건 이하)으로 천천히 빼가면 여전히 차단하지 못하고, 정상 업무에서도 계정 잠금 오탐 0.67%가 나옵니다. 임계값을 올리면 오탐은 줄지만 유출 건수가 늘어나는 트레이드오프도 정리했습니다. 자세한 내용은 [사고 분석·대응 보고서](docs/사고분석-대응보고서.md)와 [비교 결과](docs/benchmark.md)를 보세요.
+**남은 한계:** 하루 1,200건 미만(분당 약 2.5건 이하)으로 천천히 빼가는 공격은 탐지 규칙에 걸리지 않고 하드 쿼터가 상한을 정할 뿐입니다. 단계적 재인증으로 잠금 오탐은 0건이 됐지만(합성 로그 기준), 재인증 마찰과 표준 쿼터 프로필의 오탐(상담원-일의 5.3%)은 남습니다. 임계값을 올리면 오탐은 줄지만 유출 건수가 늘어나는 트레이드오프도 정리했습니다. 자세한 내용은 [사고 분석·대응 보고서](docs/사고분석-대응보고서.md)와 [비교 결과](docs/benchmark.md)를 보세요.
 
 ![반출 사전 차단](docs/screenshots/05-export-preblock.jpg)
 
@@ -84,23 +84,46 @@ pySigma로 10개 파일 전부 쿼리 변환에 성공했습니다(`scripts/sigm
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python scripts\seed.py                      # 더미 데이터 생성
-.venv\Scripts\python -m uvicorn app.main:app --port 8000   # 서버 실행
+.venv\Scripts\python -m uvicorn app.main:app --port 8000 --no-proxy-headers   # 서버 실행
 ```
+- `--no-proxy-headers`는 uvicorn이 로컬에서 온 `X-Forwarded-For`를 알아서 믿는 기본 동작을 끕니다. 이 헤더를 믿을지는 `DEFENSE_TRUSTED_PROXY` 설정 하나로만 정합니다.
 - 대시보드: http://127.0.0.1:8000/dashboard (`admin01` 또는 `admin02`로 로그인)
 - API 문서: http://127.0.0.1:8000/docs
 - 비교 보고서: http://127.0.0.1:8000/report
 - 테스트 계정: `agent01`~`agent05`, `admin01`, `admin02`, `dba01` (비밀번호는 `scripts/seed.py`의 `DEMO_PASSWORD`, 로컬 전용 더미 값)
 
 ## 시연 순서
-1. 서버를 켜고 대시보드에 `admin02`로 로그인합니다 (정상 상태, 모든 수치 0).
-2. 다른 터미널에서 공격을 실행합니다.
+1. 시나리오 7개를 모두 재현하려면 서버를 프록시 신뢰 모드로 띄웁니다. 시나리오 5·6은 `X-Forwarded-For`로 여러 IP를 흉내 내기 때문입니다(로컬 시연 전용: 이 모드에서는 누구나 IP를 위조할 수 있습니다).
+   ```powershell
+   $env:DEFENSE_TRUSTED_PROXY="on"; .venv\Scripts\python -m uvicorn app.main:app --port 8000 --no-proxy-headers
+   ```
+2. 대시보드에 `admin02`로 로그인합니다. 새로 시드한 직후라면 경보와 잠긴 계정이 없습니다.
+3. 다른 터미널에서 공격을 실행합니다.
    ```powershell
    .venv\Scripts\python scripts\attack_sim.py
    ```
-   시나리오 7개를 순서대로 실행합니다(1 대량 조회 / 2 새벽 접근 / 3 퇴사자 계정 / 4 대량 조회 후 반출 / 5 분산 IP 스프레이 / 6 토큰 탈취 / 7 원문 조회 반복). `--only 6 7`처럼 골라 실행할 수 있고, 5·6은 서버를 `DEFENSE_TRUSTED_PROXY=on`으로 띄워야 의미가 있습니다.
-3. 대시보드가 3초 안에 갱신됩니다: 경보 → 계정 자동 잠금 → 이벤트 기록.
-4. "잠금 해제" 버튼으로 오탐을 복구합니다. 이후 [대응 플레이북](docs/대응플레이북.md) 순서로 범위를 산정합니다.
-5. 방어 OFF/ON 비교는 `scripts\benchmark.py`를 실행하면 `docs/`에 결과가 생성됩니다 (약 1~2분).
+   시나리오 7개를 순서대로 실행합니다(1 대량 조회 / 2 새벽 접근 / 3 퇴사자 계정 / 4 대량 조회 후 반출 / 5 분산 IP 스프레이 / 6 토큰 탈취 / 7 원문 조회 반복). `--only 6 7`처럼 골라 실행할 수 있습니다.
+4. 대시보드가 3초 안에 갱신됩니다. 기본 설정에서 볼 수 있는 결과는 다음과 같습니다.
+
+   | 시나리오 | 결과 |
+   |---|---|
+   | 1 대량 조회 | 200건에서 하드 쿼터 차단(429), 경보 R9. R1 기준(300건)에 닿기 전에 막힙니다 |
+   | 2 새벽 접근 | 서버를 거치지 않고 탐지 엔진에 재생하므로 터미널에만 R2가 나옵니다 |
+   | 3 퇴사자 계정 | 로그인 거부(403), 경보 R3 |
+   | 4 조회 후 반출 | 내보내기 사전 차단(403), 경보 R7 |
+   | 5 · 6 · 7 | `agent05` · `agent02` · `admin01`이 재인증 대기(428), 경보 R13 · R14 · R15 |
+
+   이 실행만으로는 계정이 잠기지 않습니다. 대부분은 쿼터·사전 차단·재인증에서 멈춥니다.
+5. 재인증과 계정 잠금을 직접 해 봅니다. 실제 서비스라면 인증 코드는 사용자의 인증 앱에만 있지만, 시연에서는 로컬 DB의 더미 비밀키로 코드를 만듭니다.
+   ```powershell
+   .venv\Scripts\python scripts\stepup.py agent02
+   ```
+   ```powershell
+   .venv\Scripts\python scripts\stepup.py agent05 --wrong
+   ```
+   첫 명령은 재인증을 통과시키고, 둘째 명령은 틀린 코드를 3번 넣어 `agent05`를 잠급니다.
+6. 대시보드의 "잠금 해제" 버튼으로 복구합니다. 이후 [대응 플레이북](docs/대응플레이북.md) 순서로 범위를 산정합니다.
+7. 방어 OFF/ON 비교는 `scripts\benchmark.py`를 실행하면 `docs/`에 결과가 생성됩니다 (약 1~2분).
 
 ## API 요약
 | 엔드포인트 | 권한 | 설명 |
@@ -143,10 +166,10 @@ python -m venv .venv
 ```
 app/          FastAPI 서비스, 탐지 엔진(detection.py), 자동 대응(response.py), 대시보드(static/)
 rules/        탐지 규칙 (rules.yaml)
-scripts/      seed.py, attack_sim.py, detect.py, benchmark.py, verify_audit.py, kibana_setup.py, docker_start.py, sigma_convert.py
+scripts/      seed.py, attack_sim.py, stepup.py, detect.py, benchmark.py, verify_audit.py, kibana_setup.py, docker_start.py, sigma_convert.py
 elk/          Filebeat 설정
 sigma/        Sigma 형식 탐지 규칙
-tests/        pytest 196개 (test_day1~test_day21)
+tests/        pytest 200개 (test_day1~test_day22)
 docs/         보고서, 플레이북, 비교 결과, 스크린샷, 발표 자료(presentation.html), 작업일지
 .github/      GitHub Actions (pytest 자동 실행)
 기획서.md      프로젝트 기획서
