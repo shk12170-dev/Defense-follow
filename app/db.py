@@ -69,7 +69,9 @@ CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(user_id);
 
 def connect() -> sqlite3.Connection:
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(config.DB_PATH)
+    # FastAPI는 동기 의존성(get_db)과 동기 엔드포인트를 서로 다른 작업 스레드에서 실행할 수 있다.
+    # 연결은 요청마다 새로 열고 닫아 여러 요청이 공유하지 않으므로 같은 스레드 검사를 끈다.
+    conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
 
